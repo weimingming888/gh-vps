@@ -22,7 +22,6 @@ jobs:
         run: |
           echo "cpu: $(nproc)  mem: $(free -h|awk '/Mem:/{print $2}')  disk: $(df -h /|awk 'NR==2{print $4}')"
           echo "ip: $(curl -s https://api.ipify.org)"
-          id
 
       - name: upterm host
         env:
@@ -33,7 +32,7 @@ jobs:
           sudo install -m755 /tmp/upterm /usr/local/bin/upterm
           upterm version
 
-          setsid nohup upterm host --server ssh://uptermd.upterm.dev:22 --force-command "bash -i" -- bash > /tmp/up.log 2>&1 < /dev/null &
+          setsid nohup upterm host --accept --server ssh://uptermd.upterm.dev:22 --force-command "bash -i" -- bash > /tmp/up.log 2>&1 < /dev/null &
           for i in $(seq 1 20); do
             sleep 3
             grep -qE 'ssh [A-Za-z0-9]+@uptermd' /tmp/up.log && break
