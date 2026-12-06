@@ -20,32 +20,39 @@ jobs:
     steps:
       - name: Info
         run: |
-          echo "cpu: $(nproc) mem: $(free -h|awk '/Mem:/{print $2}') disk: $(df -h /|awk 'NR==2{print $4}')"
+          echo "cpu: $(nproc)  mem: $(free -h|awk '/Mem:/{print $2}')  disk: $(df -h /|awk 'NR==2{print $4}')"
           echo "ip: $(curl -s https://api.ipify.org)"
+          id
 
       - name: upterm host
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -x
-          curl -sL https://github.com/owenthereal/upterm/releases/download/v0.14.1/upterm_linux_amd64.tar.gz -o /tmp/u.tgz || \
-          curl -sL https://github.com/owenthereal/upterm/releases/latest/download/upterm_linux_amd64.tar.gz -o /tmp/u.tgz
-          tar -xzf /tmp/u.tgz -C /tmp && sudo mv /tmp/upterm /usr/local/bin/ && upterm version
+          curl -sL https://github.com/owenthereal/upterm/releases/download/v0.41.1/upterm_linux_amd64.tar.gz -o /tmp/u.tgz
+          tar -xzf /tmp/u.tgz -C /tmp
+          sudo install -m755 /tmp/upterm /usr/local/bin/upterm
+          upterm version
 
-          nohup upterm host --server ssh://uptermd.upterm.dev:22 --force-command "bash -i" -- bash > /tmp/up.log 2>&1 &
-          sleep 15
+          setsid nohup upterm host --server ssh://uptermd.upterm.dev:22 --force-command "bash -i" -- bash > /tmp/up.log 2>&1 < /dev/null &
+          for i in $(seq 1 20); do
+            sleep 3
+            grep -qE 'ssh [A-Za-z0-9]+@uptermd' /tmp/up.log && break
+          done
           cat /tmp/up.log
-
           CMD=$(grep -oE 'ssh [A-Za-z0-9]+@uptermd\.upterm\.dev' /tmp/up.log | head -1)
           echo "CONNECT: $CMD"
-          if [ -z "$CMD" ]; then echo 'no session'; exit 1; fi
-
-          BODY=$(printf '**SSH**\n```\n%s\n```\n' "$CMD")
+          [ -z "$CMD" ] && { echo no-session; exit 1; }
+          BODY=$(printf 'run `%s`\n\n**SSH**\n```\n%s\n```\n' "$GITHUB_RUN_ID" "$CMD")
           curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/issues" \
-            -d "$(jq -n --arg t "SSH $GITHUB_RUN_ID" --arg b "$BODY" '{title:$t,body:$b}')"
+            -d "$(jq -n --arg t "SSH $GITHUB_RUN_ID" --arg b "$BODY" '{title:$t,body:$b}')" > /dev/null && echo issue-posted
+          echo "$CMD" > /tmp/connect.txt
 
       - name: Keep alive
         run: |
-          END=$(( $(date +%s) + 5*3600 + 40*60 ))
-          while [ $(date +%s) -lt $END ]; do sleep 300; echo "[$(date -u +%T)] alive"; done
+          END=$(( $(date +%s) + 5*3600 + 30*60 ))
+          while [ $(date +%s) -lt $END ]; do
+            sleep 300
+            pgrep -f 'upterm host' > /dev/null || { echo upterm-died; exit 1; }
+            echo "[$(date -u +%T)] alive $(cat /tmp/connect.txt)"
+          done
