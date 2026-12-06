@@ -6,7 +6,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  issues: write
 
 concurrency:
   group: vps
@@ -23,32 +24,41 @@ jobs:
           echo "cpu: $(nproc)  mem: $(free -h | awk '/Mem:/{print $2}')  disk: $(df -h / | awk 'NR==2{print $4}')"
           echo "public ip: $(curl -s https://api.ipify.org)"
 
-      - name: Setup SSH + tmate
+      - name: Install tmate
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq openssh-server tmux htop curl wget git unzip jq vim net-tools
-          sudo mkdir -p /root/.ssh && sudo chmod 700 /root/.ssh
-          echo "${{ secrets.SSH_PUBKEY }}" | sudo tee /root/.ssh/authorized_keys >/dev/null 2>&1 || true
-          sudo chmod 600 /root/.ssh/authorized_keys 2>/dev/null || true
-          sudo sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config
-          sudo mkdir -p /run/sshd && sudo systemctl restart ssh || sudo /usr/sbin/sshd
-
           curl -sL https://github.com/tmate-io/tmate/releases/download/2.4.0/tmate-2.4.0-static-linux-amd64.tar.xz -o /tmp/tmate.tar.xz
-          sudo tar -xf /tmp/tmate.tar.xz -C /tmp && sudo mv /tmp/tmate-2.4.0-static-linux-amd64/tmate /usr/local/bin/ && sudo chmod +x /usr/local/bin/tmate
+          sudo tar -xf /tmp/tmate.tar.xz -C /tmp
+          sudo mv /tmp/tmate-2.4.0-static-linux-amd64/tmate /usr/local/bin/
+          sudo chmod +x /usr/local/bin/tmate
+          tmate -V
 
+      - name: Start tmate and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
           tmate -S /tmp/tmate.sock new-session -d
           tmate -S /tmp/tmate.sock wait tmate-ready
-          echo "============================================="
-          echo "SSH 连接命令:"
-          tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}'
-          echo "Web 终端:"
-          tmate -S /tmp/tmate.sock display -p '#{tmate_web}'
-          echo "============================================="
+          SSH=$(tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}')
+          WEB=$(tmate -S /tmp/tmate.sock display -p '#{tmate_web}')
+          echo "=========== SSH ==========="
+          echo "$SSH"
+          echo "=========== WEB ==========="
+          echo "$WEB"
+          echo "==========================="
+          BODY=$(printf 'run: %s\n\n**SSH**\n```\n%s\n```\n**WEB**\n```\n%s\n```\n' "$GITHUB_RUN_ID" "$SSH" "$WEB")
+          curl -sS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/${{ github.repository }}/issues \
+            -d "$(jq -n --arg t "vps up $GITHUB_RUN_ID" --arg b "$BODY" '{title:$t,body:$b}')"
 
       - name: Keep alive
         run: |
           END=$(( $(date +%s) + 5*3600 + 45*60 ))
           while [ $(date +%s) -lt $END ]; do
             sleep 300
-            echo "[$(date -u '+%F %T UTC')] alive | ssh=$(tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}' 2>/dev/null | head -c 60) | load=$(cut -d' ' -f1 /proc/loadavg)"
+            echo "[$(date -u '+%F %T UTC')] alive load=$(cut -d' ' -f1 /proc/loadavg)"
+            tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}' >/dev/null 2>&1 || true
           done
