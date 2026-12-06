@@ -23,9 +23,8 @@ jobs:
           echo "cpu: $(nproc)  mem: $(free -h | awk '/Mem:/{print $2}')  disk: $(df -h / | awk 'NR==2{print $4}')"
           echo "public ip: $(curl -s https://api.ipify.org)"
 
-      - name: upterm session
+      - name: upterm
         uses: owenthereal/action-upterm@v1
         with:
           limit-access-to-actor: false
-          upterm-server: ssh://uptermd.upterm.dev:22
         timeout-minutes: 340
