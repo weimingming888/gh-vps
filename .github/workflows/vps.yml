@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: vps
@@ -19,12 +20,32 @@ jobs:
     steps:
       - name: Info
         run: |
-          echo "host: $(uname -a)"
-          echo "cpu: $(nproc)  mem: $(free -h | awk '/Mem:/{print $2}')  disk: $(df -h / | awk 'NR==2{print $4}')"
-          echo "public ip: $(curl -s https://api.ipify.org)"
+          echo "cpu: $(nproc) mem: $(free -h|awk '/Mem:/{print $2}') disk: $(df -h /|awk 'NR==2{print $4}')"
+          echo "ip: $(curl -s https://api.ipify.org)"
 
-      - name: upterm
-        uses: owenthereal/action-upterm@v1
-        with:
-          limit-access-to-actor: false
-        timeout-minutes: 340
+      - name: upterm host
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -x
+          curl -sL https://github.com/owenthereal/upterm/releases/download/v0.14.1/upterm_linux_amd64.tar.gz -o /tmp/u.tgz || \
+          curl -sL https://github.com/owenthereal/upterm/releases/latest/download/upterm_linux_amd64.tar.gz -o /tmp/u.tgz
+          tar -xzf /tmp/u.tgz -C /tmp && sudo mv /tmp/upterm /usr/local/bin/ && upterm version
+
+          nohup upterm host --server ssh://uptermd.upterm.dev:22 --force-command "bash -i" -- bash > /tmp/up.log 2>&1 &
+          sleep 15
+          cat /tmp/up.log
+
+          CMD=$(grep -oE 'ssh [A-Za-z0-9]+@uptermd\.upterm\.dev' /tmp/up.log | head -1)
+          echo "CONNECT: $CMD"
+          if [ -z "$CMD" ]; then echo 'no session'; exit 1; fi
+
+          BODY=$(printf '**SSH**\n```\n%s\n```\n' "$CMD")
+          curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/issues" \
+            -d "$(jq -n --arg t "SSH $GITHUB_RUN_ID" --arg b "$BODY" '{title:$t,body:$b}')"
+
+      - name: Keep alive
+        run: |
+          END=$(( $(date +%s) + 5*3600 + 40*60 ))
+          while [ $(date +%s) -lt $END ]; do sleep 300; echo "[$(date -u +%T)] alive"; done
