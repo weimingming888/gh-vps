@@ -39,7 +39,7 @@ jobs:
           setsid nohup upterm host \
             --accept --skip-host-key-check \
             --server ssh://uptermd.upterm.dev:22 \
-            --ssh-key /tmp/uk \
+            --identity /tmp/uk \
             --force-command "bash -i" -- bash > /tmp/up.log 2>&1 < /dev/null &
 
           for i in $(seq 1 25); do
