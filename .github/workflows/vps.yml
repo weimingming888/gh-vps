@@ -1,0 +1,54 @@
+name: vps
+
+on:
+  schedule:
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps
+  cancel-in-progress: false
+
+jobs:
+  vps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Info
+        run: |
+          echo "host: $(uname -a)"
+          echo "cpu: $(nproc)  mem: $(free -h | awk '/Mem:/{print $2}')  disk: $(df -h / | awk 'NR==2{print $4}')"
+          echo "public ip: $(curl -s https://api.ipify.org)"
+
+      - name: Setup SSH + tmate
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server tmux htop curl wget git unzip jq vim net-tools
+          sudo mkdir -p /root/.ssh && sudo chmod 700 /root/.ssh
+          echo "${{ secrets.SSH_PUBKEY }}" | sudo tee /root/.ssh/authorized_keys >/dev/null 2>&1 || true
+          sudo chmod 600 /root/.ssh/authorized_keys 2>/dev/null || true
+          sudo sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config
+          sudo mkdir -p /run/sshd && sudo systemctl restart ssh || sudo /usr/sbin/sshd
+
+          curl -sL https://github.com/tmate-io/tmate/releases/download/2.4.0/tmate-2.4.0-static-linux-amd64.tar.xz -o /tmp/tmate.tar.xz
+          sudo tar -xf /tmp/tmate.tar.xz -C /tmp && sudo mv /tmp/tmate-2.4.0-static-linux-amd64/tmate /usr/local/bin/ && sudo chmod +x /usr/local/bin/tmate
+
+          tmate -S /tmp/tmate.sock new-session -d
+          tmate -S /tmp/tmate.sock wait tmate-ready
+          echo "============================================="
+          echo "SSH 连接命令:"
+          tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}'
+          echo "Web 终端:"
+          tmate -S /tmp/tmate.sock display -p '#{tmate_web}'
+          echo "============================================="
+
+      - name: Keep alive
+        run: |
+          END=$(( $(date +%s) + 5*3600 + 45*60 ))
+          while [ $(date +%s) -lt $END ]; do
+            sleep 300
+            echo "[$(date -u '+%F %T UTC')] alive | ssh=$(tmate -S /tmp/tmate.sock display -p '#{tmate_ssh}' 2>/dev/null | head -c 60) | load=$(cut -d' ' -f1 /proc/loadavg)"
+          done
